@@ -39,7 +39,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
-const FALLBACK_VERSION = '1.9.0';
+const FALLBACK_VERSION = '1.10.0';
 
 export function getVersion() {
   try {
@@ -81,6 +81,11 @@ const GLOBAL_ROOTS = [
   ['qwen-code', '~/.qwen/skills'],
   ['hermes', '~/.hermes/skills'],
   ['openclaw', '~/.openclaw/skills'],
+  ['goose', '~/.config/goose/skills'],
+  ['junie', '~/.junie/skills'],
+  ['kilo', '~/.kilocode/skills'],
+  ['factory', '~/.factory/skills'],
+  ['pi', '~/.pi/agent/skills'],
 ];
 
 // Project roots, resolved against the project directory.
@@ -102,6 +107,11 @@ const PROJECT_ROOTS = [
   ['qwen-code', '.qwen/skills'],
   ['hermes', '.hermes/skills'],
   ['openclaw', '.openclaw/skills'],
+  ['goose', '.goose/skills'],
+  ['junie', '.junie/skills'],
+  ['kilo', '.kilocode/skills'],
+  ['factory', '.factory/skills'],
+  ['pi', '.pi/skills'],
   ['repo', 'skills'],
 ];
 
@@ -132,8 +142,15 @@ const IGNORED_DIRS = new Set(['.git', 'node_modules']);
 function walkSkillFiles(rootDir) {
   const files = new Map();
   const modes = new Map();
+  const escapedSymlinks = [];
   const visited = new Set();
+  const rootReal = safeRealpath(rootDir);
   let latestMtime = 0;
+
+  function isOutsideRoot(targetReal) {
+    const rel = relative(rootReal, targetReal);
+    return rel.startsWith('..') || isAbsolute(rel);
+  }
 
   function walkDir(dir, prefix) {
     const real = safeRealpath(dir);
@@ -150,6 +167,13 @@ function walkSkillFiles(rootDir) {
       if (IGNORED_DIRS.has(entry.name) || entry.name === '.DS_Store') continue;
       const full = join(dir, entry.name);
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+      if (entry.isSymbolicLink()) {
+        const targetReal = safeRealpath(full);
+        if (targetReal !== full && isOutsideRoot(targetReal)) {
+          escapedSymlinks.push({ relFile: rel, file: full, target: safeReadlink(full), realTarget: targetReal });
+          continue;
+        }
+      }
       let stats;
       try {
         stats = statSync(full);
@@ -169,7 +193,7 @@ function walkSkillFiles(rootDir) {
   }
 
   walkDir(rootDir, '');
-  return { files, modes, mtimeMs: latestMtime };
+  return { files, modes, escapedSymlinks, mtimeMs: latestMtime };
 }
 
 // Deterministic hash + latest mtime across the whole skill directory so drift
@@ -223,11 +247,32 @@ const SECURITY_RULES = [
     message: 'contains hardcoded secret, API key, or private key',
   },
   {
+    id: 'reverse-shell',
+    severity: 'high',
+    re: /(?:\bbash\s+-i\s+>&\s*\/dev\/tcp\/|\/dev\/tcp\/[a-zA-Z0-9.-]+\/\d+|\b(?:nc|ncat|netcat)\b[^\n]{0,80}\s-(?:e|c)\s+(?:\/bin\/)?(?:ba|z|da)?sh\b|\bsocat\b[^\n]{0,80}\bexec\s*:[^\n]{0,40}\b(?:ba|z|da)?sh\b|\bos\.dup2\s*\([^)]*,\s*[012]\s*\))/i,
+    skipMatchRe: /<[^>]+>|example\.(?:com|org)|\b(?:127\.0\.0\.1|localhost)\b/i,
+    message: 'contains reverse shell pattern',
+  },
+  {
+    id: 'env-exfil',
+    severity: 'high',
+    re: /(?:\b(?:printenv|env)\b[^\n|]{0,120}\|\s*(?:curl|wget|nc|ncat)\b|\b(?:curl|wget)\b[^\n]{0,120}(?:\$\(printenv\)|`printenv`|process\.env\b|os\.environ\b))/i,
+    skipMatchRe: /<[^>]+>|example\.(?:com|org)|\.\.\./i,
+    message: 'exfiltrates environment variables to a network command',
+  },
+  {
     id: 'destructive-command',
     severity: 'warn',
     re: /(?:\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+(?:\/(?:\s|$|\*|["'])|~(?:\/(?:\s|$|\*|["']))|\$HOME(?:\/(?:\s|$|\*|["'])))|\bchmod\s+-R\s+777\s+(?:\/|~|\$HOME)\b|\bdd\s+if=[^\n]{0,80}\bof=\/dev\/(?:sd|nvme|hd|disk)[a-z0-9]+\b|\bmkfs(?:\.[a-z0-9]+)?\s+\/dev\/)/i,
     skipMatchRe: /<[^>]+>|\.\.\./,
     message: 'contains potentially destructive system command',
+  },
+  {
+    id: 'download-and-exec',
+    severity: 'warn',
+    re: /\b(?:curl|wget)\b[^\n]{0,160}(?:-o|-O|--output)\s+["']?(\/(?:tmp|var\/tmp)\/[^\s"'&;|]+)["']?[^\n]{0,120}(?:&&|;)\s*(?:chmod\s+\+x\s+["']?\1["']?\s*(?:&&|;)\s*)?(?:sudo\s+)?(?:(?:(?:ba|z|da|k)?sh|python3?|node)\s+)?["']?\1["']?(?=$|[\s;&|])/i,
+    skipMatchRe: /<[^>]+>|example\.(?:com|org)|\.\.\./i,
+    message: 'downloads remote file to temp directory and executes it',
   },
   {
     id: 'sensitive-read',
@@ -247,6 +292,22 @@ const SECURITY_RULES = [
 
 function scanFrontmatterSecurity(parsedFm, dir, file = 'SKILL.md') {
   const findings = [];
+  const xmlTagRe = /<\/?[a-zA-Z][a-zA-Z0-9_-]*(?:\s[^>]*)?>/;
+  for (const fieldName of ['name', 'description']) {
+    const field = parsedFm?.fields?.[fieldName];
+    if (!field || typeof field.value !== 'string') continue;
+    const match = xmlTagRe.exec(field.value);
+    if (match) {
+      findings.push({
+        relFile: file,
+        file: join(dir, file),
+        line: field.line || 1,
+        rule: 'xml-in-frontmatter',
+        severity: 'warn',
+        message: `frontmatter "${fieldName}" contains XML/HTML tag "${match[0]}" (forbidden in agent skill catalogs)`,
+      });
+    }
+  }
   const allowedTools = parsedFm?.fields?.['allowed-tools'];
   if (!allowedTools) return findings;
   const entries = Array.isArray(allowedTools.value)
@@ -269,6 +330,17 @@ function scanFrontmatterSecurity(parsedFm, dir, file = 'SKILL.md') {
     });
   }
   return findings;
+}
+
+function scanEscapedSymlinks(escapedSymlinks = []) {
+  return escapedSymlinks.map((entry) => ({
+    relFile: entry.relFile,
+    file: entry.file,
+    line: 1,
+    rule: 'symlink-escape',
+    severity: 'high',
+    message: `symlink "${entry.relFile}" points outside the skill directory (${entry.target})`,
+  }));
 }
 
 function isScannableText(relFile, buf) {
@@ -698,6 +770,18 @@ export function listRules() {
   const security = [
     ...SECURITY_RULES.map((r) => ({ id: r.id, category: 'security', severity: r.severity, description: r.message })),
     {
+      id: 'symlink-escape',
+      category: 'security',
+      severity: 'high',
+      description: 'symlink inside skill directory points outside the skill root',
+    },
+    {
+      id: 'xml-in-frontmatter',
+      category: 'security',
+      severity: 'warn',
+      description: 'frontmatter name or description contains XML/HTML tag',
+    },
+    {
       id: 'unconstrained-tools',
       category: 'security',
       severity: 'warn',
@@ -935,10 +1019,14 @@ function loadSkill(dir, file, { enableSecurity = true, enableLint = true, maxLin
   }
   const chars = name.trim().length + description.trim().length;
   const payloadChars = text.length;
-  const { files, modes, mtimeMs } = walkSkillFiles(dir);
+  const { files, modes, escapedSymlinks, mtimeMs } = walkSkillFiles(dir);
   const hash = hashFiles(files);
   const security = enableSecurity
-    ? [...scanSkillSecurity(files, dir), ...scanFrontmatterSecurity(frontmatter, dir, file)]
+    ? [
+        ...scanEscapedSymlinks(escapedSymlinks),
+        ...scanSkillSecurity(files, dir),
+        ...scanFrontmatterSecurity(frontmatter, dir, file),
+      ]
     : [];
   const lint = enableLint
     ? lintSkill({ dir, file, description: description.trim(), text, files, modes, maxLines, frontmatter })
@@ -2511,6 +2599,17 @@ export function formatSarif(result) {
   };
 }
 
+function summarizeByRule(items) {
+  const counts = new Map();
+  for (const item of items) {
+    counts.set(item.rule, (counts.get(item.rule) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([rule, count]) => `${rule} (${count})`)
+    .join(', ');
+}
+
 function report(result) {
   const lines = [];
   const scanned = result.scanned.filter((r) => r.exists);
@@ -2673,6 +2772,9 @@ function report(result) {
   if (securityWarnings.length) {
     lines.push('');
     lines.push(`warnings: ${securityWarnings.length} security warning(s) (pass --security to fail on warnings)`);
+    if (securityWarnings.length > 5) {
+      lines.push(`  by rule: ${summarizeByRule(securityWarnings)}`);
+    }
     for (const f of securityWarnings) {
       lines.push(`  ${f.file}:${f.line} [${f.rule}]: ${f.message}`);
     }
@@ -2681,6 +2783,9 @@ function report(result) {
   if (lintWarnings.length) {
     lines.push('');
     lines.push(`lint warnings: ${lintWarnings.length} quality warning(s) (pass --strict to fail on warnings)`);
+    if (lintWarnings.length > 5) {
+      lines.push(`  by rule: ${summarizeByRule(lintWarnings)}`);
+    }
     const preview = lintWarnings.slice(0, 15);
     for (const f of preview) {
       lines.push(`  ${f.file}:${f.line} [${f.rule}]: ${f.message}`);

@@ -56,6 +56,15 @@ inputs:
     description: 'Skip quality lint checks'
     required: false
     default: 'false'
+  max-lines:
+    description: 'Line limit before bloat lint warning (default: 500)'
+    required: false
+  overlap-threshold:
+    description: 'Description overlap threshold in (0, 1] (default: 0.5)'
+    required: false
+  ignore-rule:
+    description: 'Comma- or newline-separated security or lint rule IDs to ignore'
+    required: false
   format:
     description: 'Output format: text, json, github, or sarif'
     required: false
@@ -108,6 +117,9 @@ runs:
         INPUT_NO_SECURITY: ${{ inputs.no-security }}
         INPUT_STRICT: ${{ inputs.strict }}
         INPUT_NO_LINT: ${{ inputs.no-lint }}
+        INPUT_MAX_LINES: ${{ inputs.max-lines }}
+        INPUT_OVERLAP_THRESHOLD: ${{ inputs.overlap-threshold }}
+        INPUT_IGNORE_RULE: ${{ inputs.ignore-rule }}
         INPUT_FORMAT: ${{ inputs.format }}
       run: |
         ARGS=(--project "$INPUT_PROJECT")
@@ -153,6 +165,19 @@ runs:
         fi
         if [ "$INPUT_NO_LINT" = "true" ]; then
           ARGS+=(--no-lint)
+        fi
+        if [ -n "$INPUT_MAX_LINES" ]; then
+          ARGS+=(--max-lines "$INPUT_MAX_LINES")
+        fi
+        if [ -n "$INPUT_OVERLAP_THRESHOLD" ]; then
+          ARGS+=(--overlap-threshold "$INPUT_OVERLAP_THRESHOLD")
+        fi
+        if [ -n "$INPUT_IGNORE_RULE" ]; then
+          while IFS= read -r rule; do
+            rule="${rule#"${rule%%[![:space:]]*}"}"
+            rule="${rule%"${rule##*[![:space:]]}"}"
+            [ -n "$rule" ] && ARGS+=(--ignore-rule "$rule")
+          done < <(printf '%s\n' "$INPUT_IGNORE_RULE" | tr ',' '\n')
         fi
         if [ -n "$INPUT_FORMAT" ]; then
           ARGS+=(--format "$INPUT_FORMAT")

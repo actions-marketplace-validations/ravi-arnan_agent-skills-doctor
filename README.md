@@ -7,7 +7,7 @@
 
 Zero-dependency health check, linter, and token auditor for AI coding agent skills.
 
-Works across **Claude Code**, **Cursor**, **Codex**, **OpenCode**, **Windsurf**, **Gemini CLI**, **Antigravity**, **Hermes**, **OpenClaw**, **Cline**, **Command Code**, and 7 other agent harnesses.
+Works across **Claude Code**, **Cursor**, **Codex**, **OpenCode**, **Windsurf**, **Gemini CLI**, **Antigravity**, **Hermes**, **OpenClaw**, **Goose**, **Junie**, **Kilo Code**, **Factory Droid**, **Pi**, **Cline**, **Command Code**, and 7 other agent harnesses.
 
 ```bash
 npx agent-skills-doctor
@@ -125,7 +125,7 @@ npx agent-skills-doctor --security
 - **Invalid Skills**: Flags skills skipped by harnesses due to invalid frontmatter, mismatched directory names, missing descriptions, invalid characters, or malformed optional `agentskills.io` fields (`compatibility` >500 chars, non-map `metadata`, invalid `license`/`allowed-tools`).
 - **Missing Assets & Scripts**: Detects referenced companion scripts (e.g. `scripts/run.sh`) or relative markdown links pointing to files missing on disk.
 - **Quality & Progressive Disclosure Lint**: Flags bloated `SKILL.md` files (>500 lines), short descriptions (<12 chars), orphaned companion files in `scripts/`/`references/`, shell scripts with shebangs missing `+x` permissions, Windows backslash paths (`windows-path`), deeply nested `references/` links (`nested-reference`), unknown non-portable frontmatter fields (`unknown-frontmatter-field`), and overlapping descriptions across skills (`trigger-overlap`) (`--strict` fails on warnings too; `--fix` repairs permissions).
-- **Security & Risk Audit**: Scans `SKILL.md`, frontmatter, and companion scripts for hidden/bidi Unicode control characters, prompt-override instructions, obfuscated `base64 | sh` execution, hardcoded secrets/API keys/private keys (`hardcoded-secret`), credential exfiltration, destructive system commands (`destructive-command`), direct reads of sensitive files (`sensitive-read`), unconstrained wildcard `allowed-tools` (`unconstrained-tools`), and `curl | sh` pipes (`--security` fails on warnings too).
+- **Security & Risk Audit**: Scans `SKILL.md`, frontmatter, symlinks, and companion scripts for hidden/bidi Unicode control characters, prompt-override instructions, obfuscated `base64 | sh` execution, hardcoded secrets/API keys/private keys (`hardcoded-secret`), symlink escapes outside the skill directory (`symlink-escape`), reverse shells (`reverse-shell`), environment exfiltration (`env-exfil`), credential exfiltration, destructive system commands (`destructive-command`), staged temp-file execution (`download-and-exec`), direct reads of sensitive files (`sensitive-read`), XML/HTML tags in frontmatter (`xml-in-frontmatter`), unconstrained wildcard `allowed-tools` (`unconstrained-tools`), and `curl | sh` pipes (`--security` fails on warnings too).
 - **Health Score & Grade**: Computes a deterministic 0-100 health score and A-F grade per audit, per `check`, per `inspect` copy, and in JSON/GitHub Action outputs.
 - **Dangling Symlinks**: Finds symlinks pointing to non-existent targets.
 - **Skill Drift**: Detects skills with identical names but different content (SHA-256 hash comparison across agent directories).
@@ -136,7 +136,7 @@ npx agent-skills-doctor --security
 
 ## Supported Harnesses
 
-`agent-skills-doctor` automatically discovers skills across 18 agent harnesses:
+`agent-skills-doctor` automatically discovers skills across 23 agent harnesses:
 
 | Harness | Global Path | Project Path |
 |---|---|---|
@@ -157,6 +157,11 @@ npx agent-skills-doctor --security
 | **Qwen Code** | `~/.qwen/skills` | `.qwen/skills` |
 | **Hermes** | `~/.hermes/skills` | `.hermes/skills` |
 | **OpenClaw** | `~/.openclaw/skills` | `.openclaw/skills` |
+| **Goose** | `~/.config/goose/skills` | `.goose/skills` |
+| **Junie** | `~/.junie/skills` | `.junie/skills` |
+| **Kilo Code** | `~/.kilocode/skills` | `.kilocode/skills` |
+| **Factory Droid** | `~/.factory/skills` | `.factory/skills` |
+| **Pi** | `~/.pi/agent/skills` | `.pi/skills` |
 | **Shared Agents** | `~/.agents/skills` | `.agents/skills` |
 | **Project Repo** | - | `skills/` |
 
