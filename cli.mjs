@@ -39,7 +39,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve } from 
 import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 
-const FALLBACK_VERSION = '1.10.0';
+const FALLBACK_VERSION = '1.10.1';
 
 export function getVersion() {
   try {
@@ -3335,5 +3335,5 @@ function main(argv) {
 const invoked =
   process.argv[1] && safeRealpath(resolve(process.argv[1])) === safeRealpath(fileURLToPath(import.meta.url));
 if (invoked) {
-  process.exit(main(process.argv.slice(2)));
+  process.exitCode = main(process.argv.slice(2));
 }
